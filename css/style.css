@@ -471,3 +471,4 @@ legend { padding: 0 6px; color: var(--muted); font-size: 0.95rem; }
 }
 .slot-hint { text-align: left; font-size: 0.85rem; margin: 4px 0 0; }
 .target-info { margin: 0 0 8px; }
+.li-side small.ago { font-size: 0.75rem; }
