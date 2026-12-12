@@ -22,6 +22,14 @@ const fmtNum = (n) => (Number.isFinite(n) ? n.toLocaleString('de-DE', { maximumF
 const fmtDate = (iso) =>
   st.parseDate(iso).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' });
 
+// Wie viele Tage seit einem Datum vergangen sind: „heute“, „gestern“, „vor 5 Tagen“.
+function fmtAgo(iso) {
+  const days = Math.round((st.parseDate(todayIso()) - st.parseDate(iso)) / 86400000);
+  if (days <= 0) return 'heute';
+  if (days === 1) return 'gestern';
+  return `vor ${days} Tagen`;
+}
+
 const parseNum = (v) => {
   const n = parseFloat(String(v).replace(',', '.'));
   return Number.isFinite(n) ? n : null;
@@ -226,7 +234,7 @@ async function home() {
                   const doneN = list.filter((slot) => slot.some((m) => doneToday.has(m.id))).length;
                   const lastDate = sessions.filter((s) => sp.machineIds.includes(s.machineId)).reduce((a, s) => (s.date > a ? s.date : a), '');
                   return `<li><a href="#/split/${sp.id}">
-                    <div class="li-main"><strong>${esc(sp.name)}</strong><small>${list.length} ${list.length === 1 ? 'Übung' : 'Übungen'}${lastDate ? ` · zuletzt ${fmtDate(lastDate)}` : ''}</small></div>
+                    <div class="li-main"><strong>${esc(sp.name)}</strong><small>${list.length} ${list.length === 1 ? 'Übung' : 'Übungen'}${lastDate ? ` · zuletzt ${fmtDate(lastDate)} (${fmtAgo(lastDate)})` : ''}</small></div>
                     <div class="li-side">${doneN ? `<span class="${doneN === list.length ? 'up' : ''}">${doneN}/${list.length} ✓</span><small>heute</small>` : ''}</div>
                   </a></li>`;
                 })
@@ -265,7 +273,7 @@ async function home() {
               }
               ${m.categories?.length ? `<small class="cats">${esc(m.categories.join(' · '))}</small>` : ''}
             </div>
-            <div class="li-side">${last[m.id] ? `<small>${fmtDate(last[m.id].date)}</small><span>${bestOf(loadOf(m), last[m.id])}</span>` : ''}</div>
+            <div class="li-side">${last[m.id] ? `<small>${fmtDate(last[m.id].date)}</small><small class="ago">${fmtAgo(last[m.id].date)}</small><span>${bestOf(loadOf(m), last[m.id])}</span>` : ''}</div>
           </a>
         </li>`
         )
@@ -347,7 +355,7 @@ async function pickByQr(code) {
             <div class="li-main"><strong>${esc(m.name)}</strong>
               ${settings.length ? `<small>${esc(settings.map((x) => `${x.label}: ${x.value}`).join(' · '))}</small>` : ''}
             </div>
-            <div class="li-side">${last[m.id] ? `<small>${fmtDate(last[m.id].date)}</small><span>${bestOf(loadOf(m), last[m.id])}</span>` : ''}</div>
+            <div class="li-side">${last[m.id] ? `<small>${fmtDate(last[m.id].date)}</small><small class="ago">${fmtAgo(last[m.id].date)}</small><span>${bestOf(loadOf(m), last[m.id])}</span>` : ''}</div>
           </a></li>`;
         })
         .join('')}
@@ -478,7 +486,7 @@ async function machineDetail(id) {
     ${
       last
         ? `<section class="card">
-            <h2>Letztes Training <small>${fmtDate(last.date)}</small></h2>
+            <h2>Letztes Training <small>${fmtDate(last.date)} · ${fmtAgo(last.date)}</small></h2>
             <ol class="sets">${last.sets.map((s) => `<li><span>${fmtNum(s.reps)} Wdh.</span><strong>${load.hasWeight ? load.fmt(s.weight) : ''}</strong></li>`).join('')}</ol>
             ${last.note ? `<p class="notes">${esc(last.note)}</p>` : ''}
             <p class="stats">${load.level ? 'Höchste Stufe' : load.hasWeight ? 'Bestes Gewicht' : 'Meiste Wdh.'}: <strong>${load.fmt(best)}</strong> · Trainings: <strong>${sessions.length}</strong></p>
@@ -832,7 +840,7 @@ async function logSession(machineId, sessionId) {
       <label>Datum
         <input type="date" name="date" value="${existing ? existing.date : todayIso()}" required>
       </label>
-      ${prev ? `<p class="info">Letztes Training (${fmtDate(prev.date)}): ${esc(setsSummary(prev.sets, load))}</p>` : ''}
+      ${prev ? `<p class="info">Letztes Training (${fmtDate(prev.date)}, ${fmtAgo(prev.date)}): ${esc(setsSummary(prev.sets, load))}</p>` : ''}
       <div id="sets">${initialSets.map((s, i) => setRow(i + 1, s.reps ?? '', toField(load, s.weight), load)).join('')}</div>
       <button type="button" class="btn ghost small" id="add-set">+ Satz</button>
       <label>Notiz
@@ -955,7 +963,7 @@ async function splitView(id) {
     return `<a class="slot-tile ${cls}" href="#/m/${m.id}">
       <strong>${done.has(m.id) ? '✓ ' : ''}${esc(m.name)}</strong>
       ${settings.length ? `<small>${esc(settings.map((x) => `${x.label}: ${x.value}`).join(' · '))}</small>` : ''}
-      <small>${last[m.id] ? `Zuletzt ${fmtDate(last[m.id].date)}: ${esc(setsSummary(last[m.id].sets, load))}` : 'Noch kein Training'}</small>
+      <small>${last[m.id] ? `Zuletzt ${fmtDate(last[m.id].date)} (${fmtAgo(last[m.id].date)}): ${esc(setsSummary(last[m.id].sets, load))}` : 'Noch kein Training'}</small>
     </a>`;
   };
 
@@ -1410,7 +1418,7 @@ async function statsView() {
         ${byMachine
           .map(
             ({ m, count, last, p }) => `<li><a href="#/m/${m.id}">
-              <div class="li-main"><strong>${esc(m.name)}</strong><small>${count}× · zuletzt ${st.parseDate(last.date).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })}</small></div>
+              <div class="li-main"><strong>${esc(m.name)}</strong><small>${count}× · zuletzt ${fmtAgo(last.date)}</small></div>
               <div class="li-side"><span class="${p.sinceStart > 0 ? 'up' : p.sinceStart < 0 ? 'down' : ''}">${fmtPct(p.sinceStart)}</span><small>${{ level: 'Stufe', reps: 'Wdh.' }[loadOf(m).mode] ?? '1RM'} seit Beginn</small></div>
             </a></li>`
           )

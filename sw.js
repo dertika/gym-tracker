@@ -1,5 +1,5 @@
 // Bei Änderungen an den App-Dateien die Version erhöhen, damit der Cache erneuert wird.
-const CACHE = 'gym-tracker-v16';
+const CACHE = 'gym-tracker-v17';
 const ASSETS = [
   './',
   'index.html',
