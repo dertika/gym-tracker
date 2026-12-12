@@ -56,10 +56,13 @@ function setHeader(title, back) {
 const go = (hash) => (location.hash = hash);
 
 // Trainingspläne gruppieren Splits (z. B. „3er-Split“, „2er-Split“). Splits ohne Plan bilden die Gruppe ''.
-const planOf = (sp) => (sp.plan || '').trim();
+// Ein Split kann in mehreren Plänen stehen (`plans`); ältere Splits haben nur `plan` (Text).
+const splitPlans = (sp) =>
+  [...new Set((Array.isArray(sp.plans) ? sp.plans : [sp.plan]).map((x) => String(x ?? '').trim()).filter(Boolean))];
+const inPlan = (sp, plan) => (plan ? splitPlans(sp).includes(plan) : !splitPlans(sp).length);
 function plansOf(splits) {
-  const named = [...new Set(splits.map(planOf).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
-  return splits.some((sp) => !planOf(sp)) ? [...named, ''] : named;
+  const named = [...new Set(splits.flatMap(splitPlans))].sort((a, b) => a.localeCompare(b, 'de'));
+  return splits.some((sp) => !splitPlans(sp).length) ? [...named, ''] : named;
 }
 // Aktiver Plan (pro Gerät gemerkt); fällt auf den ersten vorhandenen zurück.
 function activePlan(splits) {
@@ -217,7 +220,7 @@ async function home() {
             }
             <ul class="list">
               ${splits
-                .filter((sp) => planOf(sp) === plan)
+                .filter((sp) => inPlan(sp, plan))
                 .map((sp) => {
                   const list = watch.splitSlots(sp, machines);
                   const doneN = list.filter((slot) => slot.some((m) => doneToday.has(m.id))).length;
@@ -307,7 +310,7 @@ async function home() {
     assign.onclick = async () => {
       const name = (prompt('Name des Trainingsplans für diese Splits, z. B. „3er-Split“:', '3er-Split') || '').trim();
       if (!name) return;
-      for (const sp of splits.filter((x) => !planOf(x))) await db.saveSplit({ ...sp, plan: name });
+      for (const sp of splits.filter((x) => !splitPlans(x).length)) await db.saveSplit({ ...sp, plan: undefined, plans: [name] });
       pref.set('plan', name);
       toast(`Splits dem Plan „${name}“ zugeordnet`);
       home();
@@ -986,6 +989,9 @@ async function editSplit(id) {
   const split = existing || { id: db.uid(), name: '', slots: [], machineIds: [], createdAt: new Date().toISOString() };
   const all = await db.getMachines();
   const allSplits = await db.getSplits();
+  const selectedPlans = new Set(existing ? splitPlans(split) : [activePlan(allSplits)].filter(Boolean));
+  const planOptions = [...new Set([...plansOf(allSplits).filter(Boolean), ...selectedPlans])];
+  const planChip = (pl) => `<button type="button" class="chip" data-plan="${esc(pl)}" aria-pressed="${selectedPlans.has(pl)}">${esc(pl)}</button>`;
   const byId = new Map(all.map((m) => [m.id, m]));
   // Plätze als ID-Listen; ein Platz mit mehreren Geräten ist ein Entweder-oder.
   let slots = watch.slotIds(split).map((slot) => slot.filter((x) => byId.has(x))).filter((slot) => slot.length);
@@ -1003,10 +1009,14 @@ async function editSplit(id) {
       <label>Notiz (optional)
         <input name="note" placeholder="z. B. 3 × 8–12 Wdh." value="${esc(split.note)}">
       </label>
-      <label>Trainingsplan (optional)
-        <input name="plan" list="plan-list" placeholder="z. B. 2er-Split" value="${esc(existing ? planOf(split) : activePlan(allSplits))}" autocapitalize="off">
-        <datalist id="plan-list">${plansOf(allSplits).filter(Boolean).map((pl) => `<option value="${esc(pl)}">`).join('')}</datalist>
-      </label>
+      <fieldset>
+        <legend>Trainingspläne (auch mehrere)</legend>
+        <div class="chips wrap" id="plans">${planOptions.map(planChip).join('')}</div>
+        <div class="row">
+          <input id="new-plan" placeholder="Neuer Plan, z. B. 2er-Split" autocapitalize="off" enterkeyhint="done">
+          <button type="button" class="btn ghost small" id="add-plan">Hinzufügen</button>
+        </div>
+      </fieldset>
       <fieldset>
         <legend>Übungen in Reihenfolge</legend>
         <ol class="split-edit" id="chosen"></ol>
@@ -1026,6 +1036,31 @@ async function editSplit(id) {
       ${existing ? `<button type="button" class="btn danger" id="delete">Split löschen</button>` : ''}
     </form>
   `;
+
+  const plansEl = document.getElementById('plans');
+  plansEl.addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (chip) chip.setAttribute('aria-pressed', chip.getAttribute('aria-pressed') !== 'true');
+  });
+  const newPlan = document.getElementById('new-plan');
+  const addPlan = () => {
+    const name = newPlan.value.trim();
+    if (!name) return;
+    const found = [...plansEl.children].find((c) => c.dataset.plan.toLowerCase() === name.toLowerCase());
+    if (found) found.setAttribute('aria-pressed', 'true');
+    else {
+      selectedPlans.add(name);
+      plansEl.insertAdjacentHTML('beforeend', planChip(name));
+    }
+    newPlan.value = '';
+  };
+  document.getElementById('add-plan').onclick = addPlan;
+  newPlan.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addPlan();
+    }
+  });
 
   const chosenEl = document.getElementById('chosen');
   const availEl = document.getElementById('available');
@@ -1108,9 +1143,10 @@ async function editSplit(id) {
   document.getElementById('form').onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    const planName = fd.get('plan').trim();
-    await db.saveSplit({ ...split, name: fd.get('name').trim(), note: fd.get('note').trim(), plan: planName, slots, machineIds: watch.slotsToIds(slots) });
-    pref.set('plan', planName);
+    const plans = [...plansEl.querySelectorAll('.chip[aria-pressed=true]')].map((c) => c.dataset.plan);
+    const { plan: _legacy, ...rest } = split;
+    await db.saveSplit({ ...rest, name: fd.get('name').trim(), note: fd.get('note').trim(), plans, slots, machineIds: watch.slotsToIds(slots) });
+    if (!plans.includes(pref.get('plan') || '')) pref.set('plan', plans[0] ?? '');
     toast('Split gespeichert');
     location.replace(`#/split/${split.id}`);
   };
@@ -1189,7 +1225,7 @@ async function templateApply(tid) {
     e.submitter && (e.submitter.disabled = true);
     const fd = new FormData(e.target);
     const created = new Map(); // gleiche neue Geräte nur einmal anlegen (z. B. Bauch in zwei Splits)
-    const existingNames = new Set((await db.getSplits()).filter((sp) => planOf(sp) === tpl.plan).map((sp) => sp.name));
+    const existingNames = new Set((await db.getSplits()).filter((sp) => inPlan(sp, tpl.plan)).map((sp) => sp.name));
     let newCount = 0;
     for (const [si, sp] of tpl.splits.entries()) {
       const slots = [];
@@ -1231,7 +1267,7 @@ async function templateApply(tid) {
       for (let i = 2; existingNames.has(name); i++) name = `${sp.name} (${i})`;
       existingNames.add(name);
       const unique = slots.map((slot) => [...new Set(slot)]);
-      await db.saveSplit({ id: db.uid(), name, note: sp.note, plan: tpl.plan, slots: unique, machineIds: watch.slotsToIds(unique), createdAt: new Date().toISOString() });
+      await db.saveSplit({ id: db.uid(), name, note: sp.note, plans: [tpl.plan], slots: unique, machineIds: watch.slotsToIds(unique), createdAt: new Date().toISOString() });
     }
     pref.set('plan', tpl.plan);
     toast(`${tpl.splits.length} Splits angelegt${newCount ? `, ${newCount} neue Geräte` : ''} ✓`, 3500);
@@ -1681,8 +1717,8 @@ async function settings() {
       <p class="hint">Liste nach dem Training neu kopieren, damit „Zuletzt“ auf der Watch aktuell ist.</p>
       ${splits
         .slice()
-        .sort((a, b) => (planOf(a) === activePlan(splits) ? 0 : 1) - (planOf(b) === activePlan(splits) ? 0 : 1))
-        .map((sp) => `<button class="btn ghost copy-watch" data-split="${sp.id}">Split „${esc(sp.name)}“${planOf(sp) ? ` (${esc(planOf(sp))})` : ''} kopieren (${watch.splitMachines(sp, machines).length})</button>`)
+        .sort((a, b) => (inPlan(a, activePlan(splits)) ? 0 : 1) - (inPlan(b, activePlan(splits)) ? 0 : 1))
+        .map((sp) => `<button class="btn ghost copy-watch" data-split="${sp.id}">Split „${esc(sp.name)}“${splitPlans(sp).length ? ` (${esc(splitPlans(sp).join(', '))})` : ''} kopieren (${watch.splitMachines(sp, machines).length})</button>`)
         .join('')}
       ${watch
         .allCategories(machines)
