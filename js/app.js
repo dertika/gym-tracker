@@ -136,13 +136,21 @@ function loadOf(m) {
   if (type === 'bodyweight') {
     return { ...KG, type, mode: 'reps', hasWeight: false, unit: '', step: 0, fmt: (v) => `${fmtNum(v)} Wdh.`, short: () => '' };
   }
+  if (type === 'assist') {
+    // Gewicht unterstützt (z. B. Assist Chin): weniger ist besser.
+    return { ...KG, type, mode: 'assist', lowerIsBetter: true, unit: 'kg Hilfe', fmt: (v) => `${fmtKg(v)} Hilfe` };
+  }
   return KG;
 }
 // Bester Wert eines Trainings für Listen: höchstes Gewicht/Stufe bzw. meiste Wdh. bei Körpergewicht.
-const bestOf = (load, s) => (load.hasWeight ? load.fmt(maxWeight(s)) : load.fmt(st.sessionMaxReps(s)));
+const bestOf = (load, s) =>
+  load.lowerIsBetter ? load.fmt(st.sessionMinWeight(s) ?? 0) : load.hasWeight ? load.fmt(maxWeight(s)) : load.fmt(st.sessionMaxReps(s));
 // Volumen in kg je nach Typ (Kurzhanteln ×2, Stufe/Körpergewicht 0).
 const volumeOfMachine = (m) => (s) => st.sessionVolume(s) * L.volumeFactor(m);
-const progressMetric = (load) => (load.level ? st.sessionMaxWeight : load.mode === 'reps' ? st.sessionMaxReps : st.sessionBestE1rm);
+const progressMetric = (load) =>
+  load.lowerIsBetter ? st.sessionMinWeight : load.level ? st.sessionMaxWeight : load.mode === 'reps' ? st.sessionMaxReps : st.sessionBestE1rm;
+const progressOf = (sessions, load) => st.progress(sessions, progressMetric(load), { lowerIsBetter: !!load.lowerIsBetter });
+const progressLabel = (load) => ({ level: 'Stufe', reps: 'Wdh.', assist: 'Weniger Hilfe' })[load.mode] ?? '1RM';
 
 // ---------- Router ----------
 
@@ -442,8 +450,15 @@ function lineChart(pts, label, fmt = fmtKg) {
 
 function recordsCard(sessions, load) {
   const r = st.machineRecords(sessions);
-  const p = st.progress(sessions, progressMetric(load));
+  const p = progressOf(sessions, load);
   const reps = load.mode === 'reps';
+  const assist = load.mode === 'assist';
+  const least = assist
+    ? sessions.reduce((a, s) => {
+        const v = st.sessionMinWeight(s);
+        return v != null && (!a || v < a.value) ? { value: v, date: s.date } : a;
+      }, null)
+    : null;
   const mostInSession = reps ? sessions.reduce((a, s) => (st.sessionTotalReps(s) > (a?.value ?? 0) ? { value: st.sessionTotalReps(s), date: s.date } : a), null) : null;
   const row = (label, value, date) =>
     value ? `<div><dt>${label}</dt><dd>${value}</dd><small>${fmtDate(date)}</small></div>` : '';
@@ -451,13 +466,14 @@ function recordsCard(sessions, load) {
     <section class="card">
       <h2>Rekorde</h2>
       <dl class="records">
-        ${reps ? '' : row(load.level ? 'Höchste Stufe' : 'Schwerster Satz', r.heaviest && `${load.fmt(r.heaviest.value)} × ${fmtNum(r.heaviest.reps)}`, r.heaviest?.date)}
+        ${assist ? row('Geringste Unterstützung', least && load.fmt(least.value), least?.date) : ''}
+        ${reps || assist ? '' : row(load.level ? 'Höchste Stufe' : 'Schwerster Satz', r.heaviest && `${load.fmt(r.heaviest.value)} × ${fmtNum(r.heaviest.reps)}`, r.heaviest?.date)}
         ${load.mode !== 'kg' ? '' : row(load.type === 'dumbbell' ? 'Bestes 1RM pro Hand (geschätzt)' : 'Bestes 1RM (geschätzt)', r.bestE1rm && fmtKg(r.bestE1rm.value), r.bestE1rm?.date)}
         ${load.mode !== 'kg' ? '' : row('Höchstes Volumen', r.volume && fmtVol(r.volume.value * L.volumeFactor({ load: { type: load.type } })), r.volume?.date)}
         ${row('Meiste Wdh. in einem Satz', r.mostReps && (reps ? `${fmtNum(r.mostReps.value)} Wdh.` : `${fmtNum(r.mostReps.value)} × ${load.fmt(r.mostReps.weight)}`), r.mostReps?.date)}
         ${reps ? row('Meiste Wdh. in einem Training', mostInSession && `${fmtNum(mostInSession.value)} Wdh.`, mostInSession?.date) : ''}
       </dl>
-      ${p.sinceStart !== null ? `<p class="stats">${load.level ? 'Stufen' : reps ? 'Wdh.' : '1RM'}-Fortschritt: <strong>${fmtPct(p.sinceStart)}</strong> seit Beginn${p.last4Weeks !== null ? ` · <strong>${fmtPct(p.last4Weeks)}</strong> in 4 Wochen` : ''}</p>` : ''}
+      ${p.sinceStart !== null ? `<p class="stats">${assist ? 'Weniger Unterstützung' : `${load.level ? 'Stufen' : reps ? 'Wdh.' : '1RM'}-Fortschritt`}: <strong>${fmtPct(p.sinceStart)}</strong> seit Beginn${p.last4Weeks !== null ? ` · <strong>${fmtPct(p.last4Weeks)}</strong> in 4 Wochen` : ''}</p>` : ''}
     </section>`;
 }
 
@@ -502,7 +518,10 @@ async function machineDetail(id) {
             <h2>Verlauf</h2>
             <div class="tabs" role="tablist">
               ${
-                load.level
+                load.lowerIsBetter
+                  ? `<button type="button" role="tab" data-chart="assist" aria-selected="true">Unterstützung</button>
+                     <button type="button" role="tab" data-chart="reps" aria-selected="false">Wdh. gesamt</button>`
+                  : load.level
                   ? `<button type="button" role="tab" data-chart="weight" aria-selected="true">Höchste Stufe</button>
                      <button type="button" role="tab" data-chart="reps" aria-selected="false">Wdh. gesamt</button>`
                   : !load.hasWeight
@@ -545,6 +564,7 @@ async function machineDetail(id) {
     const recent = sessions.slice(0, 30).reverse();
     const series = {
       weight: [load.level ? 'Verlauf höchste Stufe' : 'Verlauf Höchstgewicht', st.sessionMaxWeight, load.fmt],
+      assist: ['Verlauf Unterstützung (weniger ist besser)', (s) => st.sessionMinWeight(s) ?? 0, load.fmt],
       reps: ['Verlauf Wiederholungen gesamt', st.sessionTotalReps, (v) => `${fmtNum(v)} Wdh.`],
       maxreps: ['Verlauf meiste Wiederholungen', st.sessionMaxReps, (v) => `${fmtNum(v)} Wdh.`],
       e1rm: ['Verlauf geschätztes 1RM', st.sessionBestE1rm, fmtKg],
@@ -556,7 +576,7 @@ async function machineDetail(id) {
       view.querySelectorAll('[data-chart]').forEach((b) => b.setAttribute('aria-selected', b.dataset.chart === key));
     };
     view.querySelectorAll('[data-chart]').forEach((b) => (b.onclick = () => show(b.dataset.chart)));
-    show(load.hasWeight ? 'weight' : 'maxreps');
+    show(load.lowerIsBetter ? 'assist' : load.hasWeight ? 'weight' : 'maxreps');
   }
 }
 
@@ -636,6 +656,7 @@ async function editMachine(id, qr = '', { free = false, shared = false } = {}) {
             ['dumbbell', 'Kurzhanteln'],
             ['barbell', 'Langhantel'],
             ['bodyweight', 'Körpergewicht'],
+            ['assist', 'Unterstützung'],
           ]
             .map(([v, label]) => `<label><input type="radio" name="loadType" value="${v}" ${L.loadType(m) === v ? 'checked' : ''}><span>${label}</span></label>`)
             .join('')}
@@ -708,6 +729,7 @@ async function editMachine(id, qr = '', { free = false, shared = false } = {}) {
     dumbbell: 'Gewicht pro Hand. Im Volumen zählt es doppelt.',
     barbell: 'Du gibst die Scheiben pro Seite ein, die Stange wird dazugerechnet.',
     bodyweight: 'Nur Wiederholungen, kein Gewicht.',
+    assist: 'Das Gewicht hilft mit (z. B. Assist Chin): weniger ist besser, Rekorde und Fortschritt zählen umgekehrt.',
   };
   const onLoadType = () => {
     const t = form.loadType.value;
@@ -922,6 +944,7 @@ async function logSession(machineId, sessionId) {
         e1rm: (v) => `1RM ${fmtKg(v)}${load.type === 'dumbbell' ? ' pro Hand' : ''}`,
         volume: (v) => `Volumen ${fmtVol(v * L.volumeFactor(m))}`,
         reps: (v) => `${fmtNum(v)} Wdh.`,
+        assist: (v) => `nur noch ${load.fmt(v)}`,
       };
       toast(`🏆 Neuer Rekord: ${records.map((r) => text[r.type](r.value)).join(' · ')}`, 4500);
     } else {
@@ -1383,7 +1406,7 @@ async function statsView() {
       const list = sessions.filter((s) => s.machineId === m.id);
       if (!list.length) return null;
       const last = list.reduce((a, b) => (b.date > a.date ? b : a));
-      return { m, count: list.length, last, p: st.progress(list, progressMetric(loadOf(m))) };
+      return { m, count: list.length, last, p: progressOf(list, loadOf(m)) };
     })
     .filter(Boolean)
     .sort((a, b) => (b.p.sinceStart ?? -Infinity) - (a.p.sinceStart ?? -Infinity));
@@ -1420,7 +1443,7 @@ async function statsView() {
           .map(
             ({ m, count, last, p }) => `<li><a href="#/m/${m.id}">
               <div class="li-main"><strong>${esc(m.name)}</strong><small>${count}× · zuletzt ${fmtAgo(last.date)}</small></div>
-              <div class="li-side"><span class="${p.sinceStart > 0 ? 'up' : p.sinceStart < 0 ? 'down' : ''}">${fmtPct(p.sinceStart)}</span><small>${{ level: 'Stufe', reps: 'Wdh.' }[loadOf(m).mode] ?? '1RM'} seit Beginn</small></div>
+              <div class="li-side"><span class="${p.sinceStart > 0 ? 'up' : p.sinceStart < 0 ? 'down' : ''}">${fmtPct(p.sinceStart)}</span><small>${progressLabel(loadOf(m))} seit Beginn</small></div>
             </a></li>`
           )
           .join('')}

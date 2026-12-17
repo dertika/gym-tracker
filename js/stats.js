@@ -16,6 +16,11 @@ export function e1rm(set) {
 export const sessionMaxWeight = (s) => Math.max(0, ...s.sets.map((x) => x.weight ?? 0));
 export const sessionVolume = (s) => s.sets.reduce((sum, x) => sum + (x.reps ?? 0) * (x.weight ?? 0), 0);
 export const sessionBestE1rm = (s) => Math.max(0, ...s.sets.map(e1rm));
+// Geringstes Gewicht eines Trainings (für Unterstützungs-Geräte: weniger Hilfe = besser).
+export const sessionMinWeight = (s) => {
+  const ws = s.sets.filter((x) => (x.reps ?? 0) > 0 && x.weight != null).map((x) => x.weight);
+  return ws.length ? Math.min(...ws) : null;
+};
 export const sessionMaxReps = (s) => Math.max(0, ...s.sets.map((x) => x.reps ?? 0));
 export const sessionTotalReps = (s) => s.sets.reduce((sum, x) => sum + (x.reps ?? 0), 0);
 
@@ -141,12 +146,14 @@ export function machineRecords(sessions) {
 
 // Veränderung in Prozent (Standard: geschätztes 1RM; bei Stufen-Geräten die höchste Stufe):
 // seit dem ersten Training und gegenüber dem letzten Training vor >= 4 Wochen.
-export function progress(sessions, metric = sessionBestE1rm) {
-  const sorted = sessions.filter((s) => metric(s) > 0).sort((a, b) => a.date.localeCompare(b.date));
+// Mit `lowerIsBetter` (Unterstützung) ist eine Abnahme positiv: 60 → 50 kg Hilfe = +17 %.
+export function progress(sessions, metric = sessionBestE1rm, { lowerIsBetter = false } = {}) {
+  const valid = (v) => v != null && (lowerIsBetter ? v >= 0 : v > 0);
+  const sorted = sessions.filter((s) => valid(metric(s))).sort((a, b) => a.date.localeCompare(b.date));
   if (sorted.length < 2) return { sinceStart: null, last4Weeks: null };
   const last = sorted[sorted.length - 1];
   const now = metric(last);
-  const pct = (from) => ((now - from) / from) * 100;
+  const pct = (from) => (from === 0 ? 0 : ((lowerIsBetter ? from - now : now - from) / from) * 100);
   const cutoff = toIso(addDays(parseDate(last.date), -28));
   const before = sorted.filter((s) => s.date <= cutoff).pop();
   return {
@@ -163,6 +170,12 @@ export function newRecords(session, previous, { mode = 'kg' } = {}) {
   const old = machineRecords(prev);
   const cur = machineRecords([session]);
   const out = [];
+  if (mode === 'assist') {
+    const was = Math.min(...prev.map(sessionMinWeight).filter((v) => v != null));
+    const now = sessionMinWeight(session);
+    if (now != null && Number.isFinite(was) && now < was) out.push({ type: 'assist', value: now });
+    return out;
+  }
   if (mode === 'reps') {
     if (cur.mostReps && old.mostReps && cur.mostReps.value > old.mostReps.value) out.push({ type: 'reps', value: cur.mostReps.value });
     return out;

@@ -33,10 +33,11 @@ export function buildWatchConfig(machines, lastSessionByMachine = {}, category =
       dumbbell: 'Eingabe: kg pro Hand',
       barbell: `Eingabe: Gesamtgewicht inkl. Stange (${fmt(barWeight(m))} kg)`,
       bodyweight: 'Eingabe: Gewicht 0',
+      assist: 'Eingabe: Unterstützung in kg (weniger = besser)',
     }[type];
     if (hint) blocks.push(hint);
     const value = (w) =>
-      ({ level: `Stufe ${fmt(w)}`, dumbbell: `2 × ${fmt(w)} kg`, bodyweight: '' })[type] ?? `${fmt(w)} kg`;
+      ({ level: `Stufe ${fmt(w)}`, dumbbell: `2 × ${fmt(w)} kg`, bodyweight: '', assist: `${fmt(w)} kg Hilfe` })[type] ?? `${fmt(w)} kg`;
     const last = lastSessionByMachine[m.id];
     if (last) {
       const [, mo, d] = last.date.split('-');
