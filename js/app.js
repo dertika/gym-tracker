@@ -537,6 +537,7 @@ async function machineDetail(id) {
     }
 
     <a class="btn ghost" href="#/m/${m.id}/edit">${L.FREE_TYPES.includes(load.type) ? 'Übung bearbeiten' : 'Gerät bearbeiten'}</a>
+    ${m.qrCode ? `<a class="btn ghost" href="#/new?also=${encodeURIComponent(m.qrCode)}">+ Weitere Übung an diesem Gerät (gleicher QR-Code)</a>` : ''}
   `;
 
   const chartEl = document.getElementById('chart');
